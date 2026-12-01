@@ -318,6 +318,11 @@ def generate_pairs(cfg: Config = Config(), kernel_shape=None, *, kernel=None):
         kernel_true=kernel, kernel_time_us=np.arange(kernel.size) * cfg.dt_us,
         source_amplitude=amplitudes, source_peak_us=peaks, event_gain=event_gain,
         event_delay_us=event_delay, target_active=active,
+        target_amplitude=np.where(active, physical_amplitudes, 0.0),
+        target_onset_us=np.where(active, physical_times, np.nan),
+        target_peak_us=np.where(active, physical_times +
+            np.log(cfg.target_decay_us / cfg.target_rise_us) /
+            (1.0 / cfg.target_rise_us - 1.0 / cfg.target_decay_us), np.nan),
         train_index=indices[:n_train], val_index=indices[n_train:n_train + n_val],
         test_index=indices[n_train + n_val:],
         # Rows before this mask need prehistory unavailable in the saved source.
@@ -326,6 +331,47 @@ def generate_pairs(cfg: Config = Config(), kernel_shape=None, *, kernel=None):
         kernel_supplied=np.array(supplied_kernel),
     )
     return data
+
+
+def make_target_test_sample(data, event_index, *, peak_offset_us=0.0,
+                            amplitude_range=None, seed=20261201):
+    """Add target pulses to selected events without changing their source/noise.
+
+    This is an evaluation helper, not a training-data transformation. Offsets
+    are TARGET PEAK minus nominal SOURCE PEAK, in microseconds (not onset
+    offsets). A scalar offset or one value per event is accepted. Reusing the
+    seed across a delay scan intentionally keeps the same amplitude draws.
+    The returned templates and true times are evaluation truth only.
+    """
+    cfg = json.loads(str(data['config_json']))
+    index = np.asarray(event_index, dtype=int)
+    if index.ndim != 1 or index.size == 0 or np.unique(index).size != index.size:
+        raise ValueError('event_index must contain distinct event indices')
+    if np.any(index < 0) or np.any(index >= len(data['source'])):
+        raise ValueError('event_index is outside the input sample')
+    limits = cfg['target_amplitude_range'] if amplitude_range is None else amplitude_range
+    if len(limits) != 2 or not np.all(np.isfinite(limits)) or not 0 < limits[0] <= limits[1]:
+        raise ValueError('Target amplitudes must have finite, positive ordered limits')
+    offsets = np.broadcast_to(np.asarray(peak_offset_us, dtype=float), index.shape)
+    if not np.all(np.isfinite(offsets)):
+        raise ValueError('Offsets must be finite')
+    time = np.asarray(data['time_us'])
+    peak = np.asarray(data['source_peak_us'])[index] + offsets
+    rise, decay = cfg['target_rise_us'], cfg['target_decay_us']
+    peak_from_onset = np.log(decay / rise) / (1.0 / rise - 1.0 / decay)
+    onset = peak - peak_from_onset
+    if np.any(onset < time[0]) or np.any(peak > time[-1]):
+        raise ValueError('Target pulse onset/peak must lie inside the record')
+    amplitude = np.random.default_rng(seed).uniform(*limits, size=index.size)
+    template = _double_exp(time[None, :] - onset[:, None], rise, decay)
+    physical = amplitude[:, None] * template
+    noise = np.asarray(data['target_noise'])[index]
+    return dict(time_us=time, event_index=index.copy(),
+                source=np.asarray(data['source'])[index].copy(),
+                target=physical + np.asarray(data['crosstalk_true'])[index] + noise,
+                target_ideal=physical + noise, target_physical=physical,
+                target_template=template, target_amplitude=amplitude,
+                target_peak_us=peak, target_onset_us=onset)
 
 
 def plot_pair(data, title='Synthetic waveform pairs', n_show=20, axes=None):

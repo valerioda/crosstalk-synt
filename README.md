@@ -1,233 +1,121 @@
-# General cross-talk methods paper and synthetic waveforms
+# Synthetic cross-talk performance
 
-`crosstalk_method_paper.tex` is a new manuscript, with the original least-squares
-derivation largely preserved. The introduction, implementation, synthetic
-application, and conclusions are general. There are no experiment or detector-pair
-identifiers. Correction results have not been fabricated: the figures show
-uncorrected synthetic data and known injected truth. Add your correction results
-in the evaluation subsection before presenting quantitative performance claims.
+Updated from the two scripts supplied on 1 December 2026. The generator's
+500-event presets, 4 ns sampling, 8% logarithmic width spread and random seeds
+are preserved. This package evaluates the correction on independent events.
 
-The three first presets reproduce the qualitative shapes of the supplied plots;
-they are not fitted or digitized replicas of the measurements.
+## Reproduce the results
 
-## Run
-
-Requires Python 3.10 or newer and NumPy, SciPy, Matplotlib:
+Python 3.10+ and NumPy, SciPy, Matplotlib are required. The delivered run used
+Python 3.12, NumPy 2.3.5, SciPy 1.17.0 and Matplotlib 3.10.8; exact versions,
+configuration dictionaries, code/input hashes and test indices are recorded
+in `figures/metrics.json`.
 
 ```bash
-python -m pip install -r requirements.txt
-python synthetic_crosstalk.py --case all --n-events 120 --out examples
-python make_paper_figures.py
-python verify_generator.py
-pdflatex crosstalk_method_paper.tex
-pdflatex crosstalk_method_paper.tex
+python synthetic_crosstalk.py --case all --out examples --n-show 7
+python make_paper_figures.py --input examples --out figures
+python verify_performance.py
 ```
 
-The delivered examples contain 120 pairs per case, and plots display the first
-20 events. The generator default is 600 events; increase this for performance
-studies. Recreate the supplied figures with the exact command above. If you
-change the example configurations or event counts, also update the corresponding
-paragraph and table in the manuscript.
+If the machine uses excessive BLAS threads, prefix the analysis command with
+`OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2`. Raw input NPZ files are reproducible
+from the generator and are omitted from this delivery to keep it compact.
 
-The LaTeX file prefers RevTeX 4.1 (as in the original source), then RevTeX 4.2.
-An `article` fallback makes the same source compilable without RevTeX. The supplied
-PDF preview uses this fallback; RevTeX installations will give the intended APS
-formatting. The original external `gen/formatting` and `gen/references` files were
-not attached; all required manuscript macros and bibliography entries are now
-included. Add the final author list and affiliations. The ZIP contains all figure
-files needed for compilation. The LaTeX file by itself also compiles, with figure
-placeholders if the figure files are absent.
-
-## Change a case
+Useful alternatives:
 
 ```bash
-python synthetic_crosstalk.py --case bipolar --strength 0.08 --polarity -1 --n-events 2000 --out my_case
-python synthetic_crosstalk.py --case negative --kind difference --delay-us 0.04 --out my_difference
+# Benchmark all seven coupling responses and the null control.
+python make_paper_figures.py --input examples --out figures_all --cases all
+# Evaluate a fixed 50-tap filter with a fixed dimensionless ridge penalty.
+python make_paper_figures.py --input examples --out figures_50 --lengths 50 --ridges 0.0001
 ```
 
-For full control from a notebook or another script:
+The zero-correction candidate remains available in either command. New runs
+write their own metrics, figures and numerical LaTeX text; do not combine the
+delivered numerical text with a different simulation or filter configuration.
 
-```python
-from dataclasses import replace
-import numpy as np
-from synthetic_crosstalk import PRESETS, generate_pairs, plot_pair, save_case
+## Fitting and selection
 
-cfg = replace(
-    PRESETS['bipolar'],
-    n_events=2000,
-    strength=0.08,              # nominal peak cross-talk / source ratio
-    polarity=-1,               # reverse the whole response
-    delay_us=0.04,
-    tau_us=0.10,
-    source_noise_rms=3.0,
-    target_noise_rms=6.0,
-    target_noise_rho=0.4,       # colored target noise; 0 means white
-    seed=42,
-)
-data = generate_pairs(cfg)
-u, v = data['source'], data['target']  # shape: (events, samples)
-train, val, test = (data[k] for k in ('train_index', 'val_index', 'test_index'))
+- The saved 60/20/20 split gives 300 training, 100 validation and 100 test
+  events per case. Splits are checked for overlap, duplication and missing rows.
+- The original illustration fitted on all events. The updated illustration
+  uses the first two saved test indices, with no selection on residual quality.
+- The causal design is `X[n,k] = u[n-k]`. All coefficients and candidate
+  lengths use exactly the same valid target rows. This corrects the unequal
+  correlation-edge windows in the original implementation.
+- Coefficients minimize `||X h-y||^2 + lambda*trace(X.T X)/L*||h||^2`.
+  The grid is L = 50, 101, 201 and lambda = 0, 1e-6, 1e-4, 1e-2, plus zero
+  correction. Selection minimizes measured validation MSE, with no truth
+  waveform or injected coefficient entering either fitting or selection.
+- Coefficients remain fitted on training only. Validation is not merged into
+  training afterwards. The default common window is 0.800–3.068 microseconds
+  (568 samples), retaining complete history for all candidates.
+- The original `xt_filter` import remains available as a fixed-setting fitting
+  wrapper, but independent evaluation uses `select_filter`.
 
-# Fit your filter using u[train], v[train]; tune with val; evaluate with test.
-# Do not train or tune using kernel_true or crosstalk_true.
-# valid_mask excludes samples without the required recorded source prehistory.
-fig = plot_pair(data)
-fig.savefig('my_pairs.pdf', bbox_inches='tight')
+## Quantities and interpretation
 
-# Or save measured data, truth, JSON configuration, PDF and PNG together:
-save_case('my_case', cfg, 'my_case_output')
-```
+`NRMSE = sqrt(sum((c-c_hat)^2)/sum(c^2))` sums energies over test events and
+the evaluation window. It is not the mean of per-event normalized errors.
+Suppression is `-20*log10(NRMSE)`. No correction gives NRMSE = 1. For a null
+sample it is undefined, represented by JSON null/empty CSV fields; use absolute
+correction/residual RMS instead.
 
-All Config fields can also be overridden in a JSON file:
+The tables also retain residual RMS, raw/corrected/ideal target RMS, propagated
+source-noise RMS and a noise-only RMS ratio. The latter applies the fitted
+filter to saved source noise and subtracts it from the saved target noise.
+Small ratios below one are possible from finite-sample fluctuations, not
+evidence of removal of independent target noise. An injected-kernel prediction
+is retained as a diagnostic only: a learned predictor can outperform the
+physical kernel on noisy source inputs by suppressing uninformative frequencies.
 
-```json
-{"strength": 0.05, "polarity": -1, "tau_us": 0.1, "target_noise_rms": 4.0}
-```
+95% percentile bootstrap intervals use 2,000 resamples of paired test events,
+not waveform samples. They are conditional on the fitted filter. This run uses
+one source-generation seed per configuration, not an ensemble of training
+realizations. The LaTeX text reports this scope.
 
-Pass it with `--config my_config.json`. Command-line options override JSON fields;
-JSON fields override the selected preset. `--case all` applies overrides to every
-case, including `null`, so setting a nonzero strength also changes the null case.
+## Target-pulse test
 
-## Presets and parameters
+The filter is fitted/selected without target pulses. Additional target pulses
+are then injected into test events using `make_target_test_sample`.
+Source waveforms and noise realizations remain unchanged. Target amplitudes
+are uniform in 20–60 a.u.; the exponential rise/decay constants are 12/100 ns.
+Target **peak minus source peak** is scanned from -0.4 to +0.6 microseconds
+in 0.1 microsecond steps. This is not an onset-time convention. The same
+events, amplitudes and noise are reused across delays, so delay points are
+correlated and confidence intervals are pointwise.
 
-| Preset | Response | Relation to supplied plots |
-|---|---|---|
-| `bipolar` | Positive lobe followed by a larger negative lobe | Bipolar input example |
-| `negative` | Delayed negative pulse | Negative input example |
-| `weak_bipolar` | Weaker reversed bipolar response | Weak bipolar input example |
-| `positive` | Delayed positive pulse | Additional example |
-| `tail` | Smoothed negative pulse with exponential tail | Additional example |
-| `ringing` | Damped oscillation excited by a narrow source | Additional example |
-| `echo` | Main pulse followed by an opposite-polarity echo | Additional example |
-| `null` | Noise-only target, zero injected coupling | Control sample |
+Amplitude is fitted linearly with a constant baseline over [-0.1,+0.5]
+microseconds relative to the target peak. Shape and timing are fixed to their
+injected values. The reported difference is
+`delta_A = (A(corrected)-A(ideal_same_noise))/A_true`.
+Both its mean and event spread are retained. The CSV also contains amplitude
+resolution and bias relative to the true amplitude for raw, corrected and
+ideal waveforms. This is a controlled amplitude test, not a pulse-finding or
+timing-performance test. Replace `template_amplitude` to evaluate an actual
+analysis estimator, keeping exactly the same estimator for all three inputs.
 
-The mapping above refers to waveform morphology. No experimental channel names
-or measured scores are assigned to the synthetic data.
+## Outputs
 
-| Parameter | Meaning |
-|---|---|
-| `strength`, `polarity` | Nominal coupling magnitude and full-response sign |
-| `kind` | `direct`, `lowpass`, `bipolar`, `difference`, `ringing`, or `echo` |
-| `delay_us`, `kernel_taps` | Fixed transfer delay and finite response support |
-| `tau_us`, `frequency_mhz` | Exponential decay and ringing frequency |
-| `echo_delay_us`, `echo_weight` | Delay and relative weight of the second echo |
-| `separation_us` | Separation of impulses in `difference` coupling |
-| `source_shape` | `asymmetric`, `gaussian`, `double_exp`, or `step` |
-| `rise_us`, `fall_us` | Widths/time constants; their meaning depends on source shape |
-| `shape_jitter`, `time_jitter_us` | Source-shape spread and common event-time spread |
-| `source_noise_rms`, `target_noise_rms` | Stationary RMS of independent channel noise |
-| `source_noise_rho`, `target_noise_rho` | AR(1) correlation within each channel |
-| `target_probability`, `target_amplitude_range` | Genuine target-pulse occupancy and size |
-| `target_locked` | Lock genuine target activity to the source (contamination test) |
-| `gain_jitter`, `relative_delay_jitter_us` | Event-dependent transfer changes (stress tests) |
-| `saturation` | Optional nonlinear coupling scale, `c -> L*tanh(c/L)` |
-| `seed` | Deterministic random seed |
+- `figures/performance_summary.pdf`: NRMSE and target-waveform RMS comparisons.
+- `figures/signal_preservation.pdf`: amplitude differences versus pulse delay,
+  with pointwise confidence intervals and event-spread bands.
+- `figures/reconstruction_residuals.pdf`: mean reconstruction and residuals.
+- `figures/target_pulse_examples.pdf`: overlapping genuine-pulse examples.
+- `figures/filter_applications.pdf`: updated test-only version of the supplied
+  illustration. The two original input-ensemble figure types are also retained.
+- Matching PNG files, `metrics.csv`, `metrics.json`, `signal_preservation.csv`,
+  per-case validation scores and per-case evaluation NPZ arrays.
+- `verify_performance.py`: five numerical checks covering causal lag indexing,
+  exact noiseless recovery, separation of test data from model selection,
+  same-noise references, known-amplitude recovery, and null/overlap handling.
 
-All times are in microseconds, frequencies in MHz, and amplitudes in arbitrary
-units. For `asymmetric`, the widths are the left/right Gaussian sigmas; for
-`gaussian`, only `rise_us` sets the sigma. For `double_exp`, they are rise and decay
-time constants (`fall_us > rise_us`). For `step`, `peak_us` is the onset,
-`rise_us` is the rise time constant, and `fall_us` is unused. `shape_jitter` is the
-logarithmic width spread. `time_jitter_us` shifts the source and its induced
-response together; it is different from relative source/target timing jitter.
+For manuscript inclusion from this directory, load `graphicx` and use
+`\input{figures/results_subsection}`. Select the needed figure blocks from
+`figures/figure_captions.tex`; do not add a second figure with an existing label.
 
-`strength` is normalized once on a unit-height nominal source without a
-precursor. It is NOT forced to be the peak ratio of every individual event.
-Changing `source_shape` or its nominal widths rebuilds this normalization. To
-compare different pulse families through exactly the same physical transfer,
-keep the injected kernel fixed, rather than interpreting equal strength settings
-across different reference shapes as identical electronics.
-
-To reuse absolute coefficients without any renormalization:
-
-```python
-reference = generate_pairs(PRESETS['bipolar'])
-changed_source = replace(PRESETS['bipolar'], source_shape='gaussian', rise_us=0.04)
-data = generate_pairs(changed_source, kernel=reference['kernel_true'])
-```
-
-With `kernel=...`, the supplied coefficients already contain strength, polarity
-and delay; those Config settings are bypassed. `kernel_supplied` records this
-choice. The actual support is the length of the supplied kernel, regardless of
-`kernel_taps`.
-
-The generic kernel-shape interface is:
-
-```python
-cfg = replace(PRESETS['bipolar'], delay_us=0.0)
-data = generate_pairs(cfg, kernel_shape=np.array([1.0, -0.2, -0.4, -0.4]))
-```
-
-This raw shape is normalized by the same strength convention and its time origin
-is lag zero. Increase `kernel_taps` for longer tails, echoes, or delays. Truncated
-kernels remain valid finite models, but a tail reaching the last tap can require
-a longer support to model the intended continuous response accurately.
-
-## Saved arrays
-
-Each `examples/CASE.npz` can be opened with `np.load(..., allow_pickle=False)`.
-
-| Key | Content |
-|---|---|
-| `time_us` | Sample time axis |
-| `source`, `target` | Measured waveform pairs used by your method |
-| `source_clean`, `source_noise` | Clean source and source measurement noise |
-| `crosstalk_true` | Exact induced target contribution, including enabled stress effects |
-| `target_physical`, `target_noise` | Genuine target signal and independent target noise |
-| `target_ideal` | Genuine target signal plus the SAME noise, without cross-talk |
-| `kernel_true`, `kernel_time_us` | Nominal injected FIR coefficients and their lag axis |
-| `event_gain`, `event_delay_us` | Event-dependent transfer perturbations |
-| `source_amplitude`, `source_peak_us` | Generated source amplitude parameter and time reference |
-| `target_active` | Events with an injected genuine target pulse |
-| `train_index`, `val_index`, `test_index` | Disjoint 60/20/20 event split |
-| `valid_mask` | Samples whose nominal FIR prehistory is available in the saved source |
-| `config_json` | Exact configuration as a JSON string |
-| `kernel_supplied` | Whether absolute coefficients bypassed the kernel factory |
-
-The exact identities are `target = target_physical + crosstalk_true + target_noise`
-and `target_ideal = target_physical + target_noise`. Cross-talk is generated from
-the clean source. Changing source measurement noise does not change the physical
-cross-talk. A fixed nominal kernel is no longer an exact per-event model when
-gain/timing jitter or saturation is enabled; use `crosstalk_true` for evaluation.
-For a fitted filter longer than the injected one, recompute the valid sample
-mask for the fitted support. Add margins for any fitted negative lags or relative
-timing shifts. Truth arrays are for evaluation only.
-
-## Signal preservation and stability tests
-
-Train on isolated-source data, then generate independent test events with genuine
-target signals. Fit and apply the correction with your existing code:
-
-```python
-train_data = generate_pairs(replace(PRESETS['bipolar'], n_events=2000, seed=101))
-test_cfg = replace(PRESETS['bipolar'], n_events=1000, seed=102,
-                   target_probability=0.5, target_amplitude_range=(20, 80))
-test_data = generate_pairs(test_cfg)
-
-# Separate, explicitly nonstationary/nonlinear tests:
-timing_test = generate_pairs(replace(test_cfg, relative_delay_jitter_us=0.015))
-gain_test = generate_pairs(replace(test_cfg, gain_jitter=0.15))
-nonlinear_test = generate_pairs(replace(test_cfg, saturation=30.0))
-contaminated_training = generate_pairs(replace(test_cfg, target_locked=True))
-```
-
-Compare your corrected target to `target_ideal`, and your predicted cross-talk to
-`crosstalk_true`, over a declared window. Report waveform prediction error and
-changes in reconstructed physical-pulse amplitude, area, and timing. Baseline
-RMS alone cannot demonstrate preservation of physical signals. The manuscript
-defines normalized error and suppression in dB; neither is a detection efficiency.
-
-## Checks and drafting notes
-
-`verify_generator.py` checks deterministic output, sign and gain changes, exact
-component decomposition, causal convolution, fractional delays, independent
-measurement noise, stationary colored noise, event splitting, alternate pulse
-types, and stress modes. It does not test or claim correction performance.
-
-The core equations and their labels were retained. Necessary clarifications cover
-finite-record boundaries, source noise, training contamination, and joint fitting
-when multiple sources are correlated. Pair relevance is evaluated independently
-of training and has no universal hard threshold. The application section is now
-a controlled synthetic benchmark. References to the DPLMS publication were
-retained; a classical reference for reference-based interference cancellation was
-added to place the established least-squares principle in context.
+`preview.tex` is an optional standalone manuscript wrapper. The numerical
+checks passed, saved metrics were independently recomputed from the output
+arrays, and all new plots were visually checked. The local pdfLaTeX binary
+lacks its format files, so the wrapper was not compiled here; the delivered
+PDF figures were generated directly by Matplotlib.
