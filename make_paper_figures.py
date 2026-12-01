@@ -324,6 +324,8 @@ def residual_plot(data, results, out):
             axes[row,col].set_xlim(time[0],time[-1]); tidy(axes[row,col])
         axes[row,0].set_ylabel('Cross-talk (a.u.)')
         axes[row,1].set_ylabel(r'$c-\widehat c$ (a.u.)')
+        axes[row,0].yaxis.set_label_coords(-0.12, 0.5)
+        axes[row,1].yaxis.set_label_coords(-0.14, 0.5)
     for ax in axes[0]: ax.legend(frameon=False)
     for ax in axes[-1]: ax.set_xlabel(r'Time ($\mu$s)')
     save_figure(fig,out,'reconstruction_residuals')
@@ -356,17 +358,22 @@ def preservation_examples(results,out):
     if not names:return
     fig,axes=plt.subplots(len(names),1,figsize=(7.1,2*len(names)),squeeze=False,layout='constrained')
     for row,name in enumerate(names):
-        e=results[name]['example']; ax=axes[row,0]; j=0
+        e = results[name]['example']
+        ax = axes[row,0]
+        j = 0
         unco, = ax.plot(e['time_us'],e['target'][j],color=BLUE, label='Uncorrected')
         corr, = ax.plot(e['time_us'],e['corrected'][j],color=RED, label='Corrected')
-        idea, = ax.plot(e['time_us'],e['target_ideal'][j],color='.25',ls='--', label='Ideal (same noise)')
+        idea, = ax.plot(e['time_us'],e['target_ideal'][j],color='.25',ls='--', label='Ideal')
         inje, = ax.plot(e['time_us'],e['target_physical'][j],color=GREEN, label='Injected target pulse')
-        peak=e['target_peak_us'][j]
-        ax.set_xlim(peak-.4,peak+.65); ax.set_ylabel('Target (a.u.)'); tidy(ax)
+        peak = e['target_peak_us'][j]
+        ax.set_xlim(peak - 0.4, peak + 0.65)
+        tidy(ax)
+        ax.set_ylabel("Target (a.u.)")
+        ax.yaxis.set_label_coords(-0.06, 0.5)
         ax.set_title(f'({chr(97+row)}) {SHORT[name]} — test event {e["event_index"][j]}',loc='left')
-    axes[0,0].legend(frameon=False,ncol=2)
+    #axes[0,0].legend(frameon=False,ncol=2)
     axes[-1,0].set_xlabel(r'Time ($\mu$s)')
-    #fig.legend(handles=[unco, corr, idea, inje], loc="outside lower center", ncol=4, frameon=False)
+    fig.legend(handles=[unco, corr, idea, inje], loc="outside upper center", ncol=4, frameon=False)
     save_figure(fig,out,'target_pulse_examples')
 
 
@@ -376,18 +383,19 @@ def input_figures(data,out,n_show):
                             ('additional_responses',('positive','tail','ringing','echo'),('target',))):
         names=[name for name in names if name in data]
         if not names:continue
-        if len(keys)==2:
-            fig,axes=plt.subplots(len(names),2,figsize=(7.5,2*len(names)),squeeze=False,layout='constrained')
+        if len(keys) == 2:
+            fig, axes = plt.subplots(len(names),2,figsize=(7.5,2*len(names)),squeeze=False,layout='constrained')
         else:
-            fig,axes=plt.subplots((len(names)+1)//2,2,figsize=(7.5,2.25*((len(names)+1)//2)),squeeze=False,layout='constrained')
-        for row,name in enumerate(names):
-            d=data[name]; count=min(n_show,len(d['source']))
-            for col,key in enumerate(keys):
+            fig, axes = plt.subplots((len(names)+1)//2,2,figsize=(7.5,2.25*((len(names)+1)//2)),squeeze=False,layout='constrained')
+        for row, name in enumerate(names):
+            d = data[name]; count=min(n_show,len(d['source']))
+            for col, key in enumerate(keys):
                 ax=axes[row,col] if len(keys)==2 else axes.flat[row]
                 for j in range(count):ax.plot(d['time_us'],d[key][j],lw=.7,alpha=.8,color=plt.get_cmap('tab20')(j%20))
                 if key=='target':ax.plot(d['time_us'],d['crosstalk_true'][:count].mean(0),'k--',lw=1,label='Mean injected')
                 ax.set_title(TITLES[name] if col==0 else 'Target',loc='left'); tidy(ax)
                 ax.set_ylabel(key.capitalize()+' (a.u.)'); ax.set_xlabel(r'Time ($\mu$s)')
+                ax.yaxis.set_label_coords(-0.15, 0.5)
         if len(keys)==1:
             for ax in list(axes.flat)[len(names):]:ax.set_visible(False)
         save_figure(fig,out,stem)
@@ -431,8 +439,13 @@ def main():
     names=list(PRESETS) if args.cases==['all'] else args.cases
     if any(n not in PRESETS for n in names):parser.error('Unknown configuration')
     args.out.mkdir(parents=True,exist_ok=True)
-    plt.rcParams.update({'font.size':10,'axes.titlesize':10,'axes.labelsize':10,'legend.fontsize':10})#,'pdf.fonttype':42,'ps.fonttype':42})
-    data={}
+    size = 12
+    plt.rcParams.update({
+        'font.size':size,
+        'axes.titlesize':size,
+        'axes.labelsize':size,
+        'legend.fontsize':size})#,'pdf.fonttype':42,'ps.fonttype':42})
+    data = {}
     for name in PRESETS:
         path=args.input/f'{name}.npz'
         if path.exists():
