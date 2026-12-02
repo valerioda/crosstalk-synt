@@ -95,7 +95,7 @@ PRESETS = {
 
 TITLES = {
     'bipolar': 'Bipolar coupling', 'negative': 'Negative delayed pulse',
-    'weak_bipolar': 'Weak reversed bipolar coupling', 'positive': 'Positive coupling',
+    'weak_bipolar': 'Weak reversed bipolar', 'positive': 'Positive coupling',
     'tail': 'Exponential tail', 'ringing': 'Damped ringing',
     'echo': 'Opposite-polarity echo', 'null': 'No coupling',
 }

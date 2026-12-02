@@ -23,6 +23,7 @@ from scipy.signal import lfilter
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 from matplotlib.backends.backend_pdf import PdfPages
 from numpy.lib.stride_tricks import sliding_window_view
 
@@ -379,25 +380,54 @@ def preservation_examples(results,out):
 
 def input_figures(data,out,n_show):
     """Keep the original input illustrations; these are not performance plots."""
-    for stem,names,keys in (('representative_pairs',PRIMARY,('source','target')),
+    for stem, names, keys in (('representative_pairs',PRIMARY,('source','target')),
                             ('additional_responses',('positive','tail','ringing','echo'),('target',))):
-        names=[name for name in names if name in data]
-        if not names:continue
+        names = [name for name in names if name in data]
+        if not names: continue
         if len(keys) == 2:
-            fig, axes = plt.subplots(len(names),2,figsize=(7.5,2*len(names)),squeeze=False,layout='constrained')
+            fig, axes = plt.subplots(len(names), 2, figsize=(6.8, 1.8 * len(names)), squeeze=False, layout='constrained')
         else:
-            fig, axes = plt.subplots((len(names)+1)//2,2,figsize=(7.5,2.25*((len(names)+1)//2)),squeeze=False,layout='constrained')
+            fig, axes = plt.subplots((len(names) + 1) // 2, 2, figsize=(6.8, 1.9 * ((len(names) + 1) // 2)), squeeze=False, layout='constrained')
+        #fig.get_layout_engine().set(w_pad=0.22, h_pad=0.18)
+        fig.get_layout_engine().set(w_pad=0.02, h_pad=0.02, wspace=0.02, hspace=0.02)
+        len(names)
         for row, name in enumerate(names):
-            d = data[name]; count=min(n_show,len(d['source']))
+            d = data[name]
+            count = min(n_show,len(d['source']))
             for col, key in enumerate(keys):
-                ax=axes[row,col] if len(keys)==2 else axes.flat[row]
+                ax = axes[row, col] if len(keys) == 2 else axes.flat[row]
                 for j in range(count):ax.plot(d['time_us'],d[key][j],lw=.7,alpha=.8,color=plt.get_cmap('tab20')(j%20))
-                if key=='target':ax.plot(d['time_us'],d['crosstalk_true'][:count].mean(0),'k--',lw=1,label='Mean injected')
-                ax.set_title(TITLES[name] if col==0 else 'Target',loc='left'); tidy(ax)
-                ax.set_ylabel(key.capitalize()+' (a.u.)'); ax.set_xlabel(r'Time ($\mu$s)')
-                ax.yaxis.set_label_coords(-0.15, 0.5)
+                if key == 'target':
+                    ax.plot(d['time_us'],d['crosstalk_true'][:count].mean(0),'k--',lw=1,label='Mean injected')
+                #ax.set_title(TITLES[name] if col==0 else 'Target',loc='left'); tidy(ax)
+                #ax.set_ylabel(key.capitalize()+' (a.u.)'); ax.set_xlabel(r'Time ($\mu$s)')
+                
+                ax.set_title(TITLES[name] if col == 0 else 'Target', loc='left')
+                tidy(ax)
+                if stem == "representative_pairs":
+                    if col == 0:
+                        ax.set_ylabel("Amplitude (a.u.)")
+                        ax.yaxis.set_label_coords(-0.2, 0.5)
+                    else:
+                        ax.tick_params(axis='y', labelbottom=False)
+                    if row == (len(names)-1):
+                        ax.set_xlabel(r'Time ($\mu$s)')
+                    else:
+                        ax.tick_params(axis='x', labelbottom=False)
+                else:
+                    if row  in [0,2]:
+                        ax.set_ylabel("Amplitude (a.u.)")
+                        ax.yaxis.set_label_coords(-0.16, 0.5)
+                    else:
+                        ax.tick_params(axis='y', labelbottom=False)
+                    if row in [2,3]:
+                        ax.set_xlabel(r'Time ($\mu$s)')
+                    else:
+                        ax.tick_params(axis='x', labelbottom=False)
+                ax.tick_params(axis='both', which='both', direction='out', top=False, right=False)
         if len(keys)==1:
-            for ax in list(axes.flat)[len(names):]:ax.set_visible(False)
+            for ax in list(axes.flat)[len(names):]:
+                ax.set_visible(False)
         save_figure(fig,out,stem)
     with PdfPages(out/'synthetic_crosstalk_examples.pdf') as pdf:
         for name,d in data.items():
